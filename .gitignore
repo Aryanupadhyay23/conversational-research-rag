@@ -33,6 +33,8 @@ data/
 .logs/
 *.log
 scratch/
+.deepeval/
+baselines/
 
 # Testing and code-quality caches
 .pytest_cache/

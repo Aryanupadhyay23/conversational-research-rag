@@ -24,7 +24,6 @@ from frontend.components import (
     render_welcome_screen,
     render_chat_history,
     render_message_turn,
-    render_formatted_markdown,
     normalize_markdown_and_latex,
     render_verdict_badge,
     render_grounding_badge,

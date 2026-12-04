@@ -40,6 +40,8 @@ Thumbs.db
 # Tests, scratch scripts, and code-quality caches
 tests/
 scripts/
+baselines/
+.deepeval/
 .pytest_cache/
 .coverage
 .coverage.*
