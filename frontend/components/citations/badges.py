@@ -49,11 +49,11 @@ def render_verdict_badge(claim_analysis: Optional[Dict[str, Any]]):
 
 def render_grounding_badge(groundedness: Optional[Dict[str, Any]]):
     """Render Self-RAG groundedness/hallucination verification badge."""
-    if not groundedness:
+    if not groundedness or not isinstance(groundedness.get("is_grounded"), bool):
         return
 
-    is_grounded = groundedness.get("is_grounded", True)
-    confidence = html.escape(str(groundedness.get("confidence", "HIGH")))
+    is_grounded = groundedness["is_grounded"]
+    confidence = html.escape(str(groundedness.get("confidence", "unspecified")))
     reason = html.escape(str(groundedness.get("reason", "")))
 
     if is_grounded:

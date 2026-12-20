@@ -13,7 +13,6 @@ from frontend.api_client import (
     upload_documents_stream,
     stream_chat,
     compute_files_hash,
-    fetch_user_sessions,
     save_user_sessions_to_backend,
 )
 from frontend.components import (
@@ -52,12 +51,7 @@ if "sessions" not in st.session_state:
         "messages": [],
         "created_at": datetime.datetime.now().strftime("%b %d, %H:%M")
     }
-    loaded = fetch_user_sessions(st.session_state.username)
-    if loaded:
-        st.session_state.sessions = loaded
-        st.session_state.sessions[init_id] = fresh_session
-    else:
-        st.session_state.sessions = {init_id: fresh_session}
+    st.session_state.sessions = {init_id: fresh_session}
     st.session_state.current_session_id = init_id
 
 if "uploaded_hashes" not in st.session_state:
@@ -92,8 +86,21 @@ if not is_backend_online:
         "Start the backend server in your terminal: `uvicorn api:app --reload --port 8000`"
     )
 
+connection_label = "Backend connected" if is_backend_online else "Backend offline"
+connection_class = "hero-chip-live" if is_backend_online else "grounding-badge-low"
+st.markdown(
+    f'<div class="hero-chip {connection_class}" style="display:inline-flex; margin: 0 0 12px;">● {connection_label}</div>',
+    unsafe_allow_html=True,
+)
+
 # Multiple PDF Document Uploader Section
 with st.container():
+    st.markdown('<div class="workspace-label">Build your evidence set</div>', unsafe_allow_html=True)
+    st.markdown(
+        "<div style='color:#cbd5e1; font-size:14px; margin-bottom:8px;'>Upload research papers for this conversation</div>"
+        "<div style='color:#94a3b8; font-size:12px; margin-bottom:10px;'>PDFs stay scoped to the active chat and appear in citations when they support an answer.</div>",
+        unsafe_allow_html=True,
+    )
     uploaded_files = st.file_uploader(
         "Upload Research Papers (Multiple PDF Support)",
         type=["pdf"],
@@ -105,7 +112,7 @@ with st.container():
     if uploaded_files:
         current_hash = compute_files_hash(uploaded_files)
         # Cache raw bytes for interactive visual page rendering and citation previews
-        st.session_state.pdf_bytes_maps[document_state_key] = {
+        pending_pdf_bytes = {
             f.name: (f.getvalue() if hasattr(f, "getvalue") else f.read())
             for f in uploaded_files
         }
@@ -130,7 +137,6 @@ with st.container():
                 metrics_slot = st.empty()
                 caption_slot = st.empty()
 
-                indexing_successful = False
                 completed_chunks = 0
                 completed_requests_cnt = 0
                 total_requests_cnt = 0
@@ -197,7 +203,7 @@ with st.container():
                                 )
 
                         elif ev_type == "completed":
-                            indexing_successful = True
+                            st.session_state.pdf_bytes_maps[document_state_key] = pending_pdf_bytes
                             completed_chunks = event.get("chunks_indexed", 0)
                             st.session_state.uploaded_hashes[document_state_key] = current_hash
 
@@ -231,6 +237,9 @@ with st.container():
                     caption_slot.empty()
                     header_slot.error(f"❌ **Unable to process uploaded PDFs:** {ingest_err}")
 
+        if st.session_state.uploaded_hashes.get(document_state_key) != current_hash:
+            st.warning("The selected PDFs are not ready. Retry the upload or remove them before asking a question.")
+            st.stop()
         render_document_management_card(uploaded_files)
 
 st.markdown("<div style='margin-bottom: 20px;'></div>", unsafe_allow_html=True)
@@ -249,7 +258,7 @@ else:
 # Chat Input Bar
 query_to_run = st.chat_input("Ask a research question or verify an academic claim...")
 
-if query_to_run:
+if query_to_run and query_to_run.strip():
     if not is_backend_online:
         st.error("Cannot send query: FastAPI backend is offline. Please start it with: `uvicorn api:app --reload --port 8000`")
     else:
@@ -262,7 +271,8 @@ if query_to_run:
 
         # Append user turn to history & render
         active_session["messages"].append({"role": "user", "content": query_to_run})
-        save_user_sessions_to_backend(st.session_state.username, st.session_state.sessions)
+        if not save_user_sessions_to_backend(st.session_state.username, st.session_state.sessions):
+            st.warning("Could not save chat history. Your changes may be lost on reload.")
         render_message_turn(role="user", content=query_to_run)
 
         # Stream assistant response live from FastAPI SSE stream
@@ -345,7 +355,8 @@ if query_to_run:
                 if isinstance(full_response, list):
                     full_response = "".join(item.get("text", str(item)) if isinstance(item, dict) else str(item) for item in full_response)
                 full_response = str(full_response or "")
-                if not full_response and meta.get("answer"):
+                status_placeholder.empty()
+                if meta.get("answer"):
                     full_response = meta["answer"]
                 
                 # Smoothly render normalized markdown/latex without empty() flash
@@ -385,6 +396,7 @@ if query_to_run:
                     "claim_analysis": meta.get("claim_analysis"),
                     "groundedness": meta.get("groundedness")
                 })
-                save_user_sessions_to_backend(st.session_state.username, st.session_state.sessions)
+                if not save_user_sessions_to_backend(st.session_state.username, st.session_state.sessions):
+                    st.warning("Could not save chat history. Your changes may be lost on reload.")
 
 

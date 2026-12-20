@@ -1,11 +1,10 @@
 import logging
+import re
 from langchain_core.output_parsers import StrOutputParser
 
 from backend.schemas.state import GraphState
 from backend.schemas.router import RouterDecision
 from backend.prompts.router import router_prompt
-
-import re
 
 logger = logging.getLogger(__name__)
 
@@ -17,17 +16,17 @@ async def router_node(state: GraphState, eval_llm) -> dict:
 
     # Fast-path 1: Conversational pleasantries & greetings
     greetings = ["hi", "hello", "hey", "good morning", "good evening", "how are you", "thanks", "thank you", "who are you", "help"]
-    if any(q_clean == g or q_clean.startswith(g + " ") for g in greetings) and len(q_clean.split()) <= 6:
+    if q_clean.rstrip("!.?") in greetings:
         decision = "direct_answer"
         reason = "Conversational greeting detected."
 
     # Fast-path 2: Explicit claim verification intent (word boundary check to avoid substrings like 'improve' or 'disclaimer')
-    elif re.search(r"\b(verify|fact check|is it true|debunk|claim|claims|prove|proves|true or false)\b", q_clean):
+    elif re.search(r"\b(verify|fact[ -]?check|is it true|debunk|prove|true or false)\b", q_clean):
         decision = "verify_claim"
         reason = "Claim verification keyword detected."
 
     # Fast-path 3: Paper specific queries (word-boundary regex for single words to avoid 'suitable' or 'intersection')
-    elif any(kw in q_clean for kw in ["in this paper", "the paper", "uploaded pdf", "in the document", "the author", "authors conclude", "loss function"]) or re.search(r"\b(section|abstract|proposed|benchmark|architecture|dataset|table)\b", q_clean):
+    elif any(kw in q_clean for kw in ["this paper", "this pdf", "the pdf", "my pdf", "the uploaded", "the paper", "uploaded pdf", "in the document", "the author", "authors conclude", "loss function"]) or re.search(r"\b(section|abstract|proposed|benchmark|architecture|dataset|table)\b", q_clean):
         decision = "retrieve"
         reason = "Document/paper reference detected."
 
@@ -47,16 +46,12 @@ async def router_node(state: GraphState, eval_llm) -> dict:
             except Exception:
                 raw = await (router_prompt | eval_llm | StrOutputParser()).ainvoke({"question": question})
                 raw_lower = raw.lower().strip()
-                if "verify" in raw_lower:
-                    decision = "verify_claim"
-                elif "retrieve" in raw_lower or "paper" in raw_lower:
-                    decision = "retrieve"
-                else:
-                    decision = "direct_answer"
+                match = re.search(r"\b(verify_claim|retrieve|direct_answer)\b", raw_lower)
+                decision = match.group(1) if match else "retrieve"
                 reason = "LLM parser fallback."
         except Exception:
-            decision = "direct_answer"
-            reason = "Fast default fallback."
+            decision = "retrieve"
+            reason = "Classifier unavailable. Search for supporting evidence."
 
     logs.append(f"[Router Decision] Categorized as `{decision}`: {reason}")
     return {

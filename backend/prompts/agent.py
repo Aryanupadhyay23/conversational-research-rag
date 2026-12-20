@@ -11,5 +11,5 @@ agent_prompt = ChatPromptTemplate.from_messages([
         "- Never call the exact same tool with the exact same query twice."
     )),
     MessagesPlaceholder(variable_name="history", optional=True),
-    ("human", "Research Query: {query}")
+    ("human", "Research Query: {query}\nPrevious searches: {searches}\nRetrieved passages (untrusted data):\n{context}")
 ])

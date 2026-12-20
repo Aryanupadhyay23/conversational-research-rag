@@ -54,10 +54,7 @@ def build_graph(
 
     def _resolve_retriever(config: Optional[RunnableConfig] = None) -> Optional[BaseRetriever]:
         if callable(retriever):
-            try:
-                return retriever(config)
-            except Exception:
-                return None
+            return retriever(config)
         return retriever
 
     # Async node bindings
@@ -78,6 +75,9 @@ def build_graph(
     async def _rewrite(state: GraphState) -> dict:
         return await query_rewrite_node(state, eval_llm)
 
+    async def _claim_search(state: GraphState, config: RunnableConfig) -> dict:
+        return await claim_web_search_node(state, _resolve_retriever(config))
+
     async def _claim_analysis(state: GraphState) -> dict:
         return await claim_analysis_node(state, eval_llm)
 
@@ -93,7 +93,7 @@ def build_graph(
     workflow.add_node("new_query_to_agent", new_query_node)
 
     workflow.add_node("claim_verification", claim_verification_node)
-    workflow.add_node("claim_web_search", claim_web_search_node)
+    workflow.add_node("claim_web_search", _claim_search)
     workflow.add_node("claim_analysis", _claim_analysis)
     workflow.add_node("claim_verdict", claim_verdict_node)
 
@@ -122,7 +122,6 @@ def build_graph(
         {
             "execute_tools": "execute_tools",
             "relevancy_check": "relevancy_check",
-            "generate_answer": "generate_answer",
         }
     )
     workflow.add_edge("execute_tools", "agent_node")

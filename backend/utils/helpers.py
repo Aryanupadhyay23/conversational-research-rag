@@ -31,6 +31,16 @@ def extract_text_content(content: Any) -> str:
         return str(content.get("text", content.get("content", "")))
     return str(getattr(content, "content", getattr(content, "text", str(content))))
 
+def unique_documents(docs: List[Document]) -> List[Document]:
+    """Preserve retrieval order without repeating the same passage from a source."""
+    unique = {}
+    for doc in docs:
+        meta = doc.metadata
+        source = meta.get("url") or meta.get("source_name") or meta.get("title")
+        unique.setdefault((source, meta.get("page"), doc.page_content), doc)
+    return list(unique.values())
+
+
 def format_docs_to_context(docs: List[Document]) -> str:
     """Format Document objects into readable context blocks for LLM prompts."""
     formatted = []
@@ -91,8 +101,14 @@ def filter_clean_chat_history(
     Extract clean conversation history without internal orchestration messages
     (such as tool dispatching or rewrite notifications) or the current user turn.
     """
+    if max_messages <= 0:
+        return []
+    # Only the latest human message can be the current turn. Earlier identical
+    # questions are still part of the conversation.
+    last_human = next((i for i in reversed(range(len(messages)))
+                       if getattr(messages[i], "type", "") == "human"), None)
     clean_history = []
-    for m in messages:
+    for i, m in enumerate(messages):
         raw_content = getattr(m, "content", "")
         content = extract_text_content(raw_content)
         if not content:
@@ -112,7 +128,7 @@ def filter_clean_chat_history(
 
         # Ignore the current turn's question so it does not get duplicated
         m_type = getattr(m, "type", "")
-        if m_type == "human" and current_question and content.strip() == current_question.strip():
+        if i == last_human and current_question and content.strip() == current_question.strip():
             continue
 
         if m_type in ("human", "ai"):

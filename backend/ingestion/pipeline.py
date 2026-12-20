@@ -22,6 +22,8 @@ def ingest_documents(uploaded_files: Sequence, progress_callback: Optional[Calla
         content = _file_bytes(uploaded_file)
         filename = getattr(uploaded_file, "name", "document.pdf")
         document_hash = calculate_document_hash(content)
+        if document_hash in document_hashes:
+            continue
         record, claimed = registry.claim(document_hash, filename, EMBEDDING_MODEL_NAME, collection_name, signature)
         if not claimed and record["status"] == PROCESSING:
             raise RuntimeError(f"Document '{filename}' is already being indexed; please retry shortly.")
@@ -32,6 +34,8 @@ def ingest_documents(uploaded_files: Sequence, progress_callback: Optional[Calla
         else:
             if not claimed:
                 record, claimed = registry.claim(document_hash, filename, EMBEDDING_MODEL_NAME, collection_name, signature, force=True)
+                if not claimed:
+                    raise RuntimeError(f"Document '{filename}' is already being indexed; please retry shortly.")
             try:
                 pages = load_pdf_from_bytes(content, filename)
                 if not pages:

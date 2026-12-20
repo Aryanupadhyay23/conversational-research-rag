@@ -53,18 +53,18 @@ ENV PYTHONUNBUFFERED=1 \
     STREAMLIT_BROWSER_GATHER_USAGE_STATS=false \
     STREAMLIT_SERVER_ENABLE_XSRF_PROTECTION=false \
     STREAMLIT_SERVER_ENABLE_CORS=false \
-    BACKEND_URL=http://localhost:8000
+    BACKEND_URL=http://127.0.0.1:8000
 
 # Mount this location in production for the SQLite registry. Qdrant Cloud is
 # selected automatically with QDRANT_CLUSTER_ENDPOINT and QDRANT_API_KEY; the
 # local /app/data/qdrant directory is only a fallback when no endpoint is set.
 VOLUME ["/app/data"]
 
-# Expose Streamlit (7860) and FastAPI (8000) ports
-EXPOSE 7860 8000
+# Expose only Streamlit (7860); FastAPI (8000) stays local to the container
+EXPOSE 7860
 
 # Container healthcheck for AWS EC2 self-healing
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
-    CMD curl -f http://localhost:8000/health || curl -f http://localhost:8000/research-rag-backend/health || exit 1
+    CMD sh -c 'curl -f http://127.0.0.1:8000/health >/dev/null && curl -f http://127.0.0.1:7860/_stcore/health >/dev/null'
 
 CMD ["./entrypoint.sh"]

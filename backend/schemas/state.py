@@ -11,6 +11,8 @@ class GraphState(TypedDict):
     current_query: str
     route: Literal["retrieve", "verify_claim", "direct_answer"]
     documents: List[Document]
+    pending_tools: List[Dict[str, Any]]
+    completed_tools: List[Dict[str, str]]
     retrieval_attempts: int
     rewrite_count: int
     claim_analysis: Optional[Dict[str, Any]]

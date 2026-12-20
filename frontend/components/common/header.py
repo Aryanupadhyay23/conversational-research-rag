@@ -10,10 +10,16 @@ def render_header():
     st.markdown(
         """
         <div class="hero-banner">
+            <div class="hero-eyebrow">Research workspace</div>
             <div class="hero-title">Research Paper RAG Project</div>
             <p class="hero-subtitle">
-                Intelligent Conversational Research Assistant with Document Analysis & Evidence Verification
+                Ask questions across your papers, trace every answer to evidence, and verify claims against the literature.
             </p>
+            <div class="hero-chip-row">
+                <span class="hero-chip hero-chip-live">● Evidence-aware answers</span>
+                <span class="hero-chip">⌕ PDF retrieval</span>
+                <span class="hero-chip">✓ Claim verification</span>
+            </div>
         </div>
         """,
         unsafe_allow_html=True

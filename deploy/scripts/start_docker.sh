@@ -38,9 +38,6 @@ fi
 ENV_ARGS=()
 if [ -n "${ENV_FILE}" ]; then
     echo "Using environment file: ${ENV_FILE}"
-    sed -i 's/\r$//' "${ENV_FILE}"
-    sed -i 's/[[:space:]]*=[[:space:]]*/=/' "${ENV_FILE}"
-    sed -i -E 's/="?([^"]*)"?$/=\1/' "${ENV_FILE}"
     ENV_ARGS=(--env-file "${ENV_FILE}")
 fi
 
@@ -56,30 +53,19 @@ docker run -d \
     --name "${CONTAINER_NAME}" \
     --restart unless-stopped \
     -p 8502:7860 \
-    -p 8001:8000 \
     -v "${PERSISTENT_DATA_DIR}:/app/data" \
     "${ENV_ARGS[@]}" \
     -e DATA_DIR=/app/data \
     -e DOCUMENTS_DB_PATH=/app/data/documents.sqlite3 \
     -e QDRANT_LOCAL_PATH=/app/data/qdrant \
-    "${IMAGE_URI}" \
-    sh -c '
-        uvicorn api:app \
-            --host 0.0.0.0 \
-            --port 8000 \
-            --root-path /research-rag-backend &
-
-        exec streamlit run frontend/app.py \
-            --server.port=7860 \
-            --server.address=0.0.0.0 \
-            --server.baseUrlPath=research-rag \
-            --server.fileWatcherType=none \
-            --browser.gatherUsageStats=false
-    '
+    -e BACKEND_URL=http://127.0.0.1:8000 \
+    -e STREAMLIT_SERVER_BASE_URL_PATH=research-rag \
+    -e STREAMLIT_SERVER_FILE_WATCHER_TYPE=none \
+    -e STREAMLIT_BROWSER_GATHER_USAGE_STATS=false \
+    "${IMAGE_URI}"
 
 docker update --restart unless-stopped "${CONTAINER_NAME}"
 
 
 echo "Research Paper RAG started successfully."
 echo "Frontend: http://aryan-projects.duckdns.org/research-rag/"
-echo "Backend docs: http://aryan-projects.duckdns.org/research-rag-backend/docs"

@@ -33,10 +33,10 @@ GROUNDING_PROMPT = ChatPromptTemplate.from_messages([
     ("human", "CONTEXT:\n{context}\n\nANSWER:\n{answer}")
 ])
 
-async def _check_groundedness(answer: str, context: str, eval_llm) -> dict:
+async def _check_groundedness(answer: str, context: str, eval_llm) -> dict | None:
     """Evaluate whether the generated response is grounded in evidence without hallucination."""
     if not eval_llm or not context or context == "No external documents.":
-        return {"is_grounded": True, "confidence": "HIGH", "reason": "General synthesis"}
+        return None
 
     try:
         try:
@@ -56,13 +56,14 @@ async def _check_groundedness(answer: str, context: str, eval_llm) -> dict:
                 chain.ainvoke({"context": context[:25000], "answer": answer[:8000]}),
                 timeout=8.0
             )
-            raw_upper = raw.upper()
-            is_grounded = "GROUNDED: YES" in raw_upper or (
-                "YES" in raw_upper and "GROUNDED: NO" not in raw_upper and "HALLUCINAT" not in raw_upper
-            )
-            confidence = "HIGH" if "HIGH" in raw_upper else ("MEDIUM" if "MEDIUM" in raw_upper else "LOW")
+            verdict = re.search(r"^GROUNDED:\s*(YES|NO)\b", raw, re.I | re.M)
+            if not verdict:
+                return None
+            is_grounded = verdict.group(1).upper() == "YES"
+            grade = re.search(r"^CONFIDENCE:\s*(HIGH|MEDIUM|LOW)\b", raw, re.I | re.M)
+            confidence = grade.group(1).upper() if grade else "LOW"
             reason_match = re.search(r"REASON:\s*(.+)", raw, re.IGNORECASE)
-            reason = reason_match.group(1).strip() if reason_match else "Factually aligned with context passages."
+            reason = reason_match.group(1).strip() if reason_match else ""
             return {
                 "is_grounded": is_grounded,
                 "confidence": confidence,
@@ -70,7 +71,7 @@ async def _check_groundedness(answer: str, context: str, eval_llm) -> dict:
             }
     except Exception as e:
         logger.debug(f"Grounding check fallback: {e}")
-        return {"is_grounded": True, "confidence": "HIGH", "reason": "Standard evaluation"}
+        return None
 
 async def generate_answer_node(state: GraphState, llm, eval_llm=None) -> dict:
     """
@@ -108,11 +109,14 @@ async def generate_answer_node(state: GraphState, llm, eval_llm=None) -> dict:
         "question": question
     })
     generation = extract_text_content(generation)
+    if not generation.strip():
+        raise ValueError("The model returned an empty answer.")
 
     # Self-RAG Groundedness / Hallucination Check
-    groundedness = {"is_grounded": True, "confidence": "HIGH", "reason": "Direct response"}
+    groundedness = None
     if docs and eval_llm:
-        groundedness = await _check_groundedness(generation, context_str, eval_llm)
+        groundedness = await _check_groundedness(generation, format_docs_to_context(docs), eval_llm)
+    if groundedness:
         status_label = "Grounded" if groundedness["is_grounded"] else "Low Grounding / Speculative"
         logs.append(
             f"[Self-RAG Groundedness Check] Result: {status_label} ({groundedness['confidence']} confidence). Reason: {groundedness['reason']}"
@@ -132,7 +136,7 @@ async def format_answer_node(state: GraphState) -> dict:
     route = state.get("route", "retrieve")
     metadata = dict(state.get("metadata", {}))
     logs = list(state.get("reflection_logs", []))
-    groundedness = state.get("groundedness") or {"is_grounded": True, "confidence": "HIGH"}
+    groundedness = state.get("groundedness")
 
     sources = extract_sources_metadata(docs)
     metadata["route"] = route

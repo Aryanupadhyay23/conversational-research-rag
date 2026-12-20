@@ -9,8 +9,8 @@ import requests
 logger = logging.getLogger(__name__)
 
 def get_backend_url() -> str:
-    """Return normalized backend URL from environment or default."""
-    return os.getenv("BACKEND_URL", "http://localhost:8000").rstrip("/")
+    """Return normalized backend URL from environment or local loopback default."""
+    return os.getenv("BACKEND_URL", "http://127.0.0.1:8000").rstrip("/")
 
 def check_backend_health(base_url: Optional[str] = None) -> Tuple[bool, str]:
     """
@@ -158,7 +158,7 @@ def stream_chat(
 def fetch_user_sessions(
     username: str,
     base_url: Optional[str] = None
-) -> Dict[str, Any]:
+) -> Optional[Dict[str, Any]]:
     """Fetch stored conversation sessions for a given user from FastAPI backend / Upstash Redis."""
     url = (base_url or get_backend_url()).rstrip("/")
     try:
@@ -167,10 +167,11 @@ def fetch_user_sessions(
             timeout=5.0
         )
         if resp.status_code == 200:
-            return resp.json().get("sessions", {})
+            sessions = resp.json().get("sessions")
+            return sessions if isinstance(sessions, dict) else None
     except Exception as e:
         logger.debug(f"Failed to fetch sessions for user {username}: {e}")
-    return {}
+    return None
 
 def save_user_sessions_to_backend(
     username: str,
@@ -185,7 +186,7 @@ def save_user_sessions_to_backend(
             json={"sessions": sessions},
             timeout=5.0
         )
-        return resp.status_code == 200
+        return resp.status_code == 200 and resp.json().get("status") == "success"
     except Exception as e:
         logger.debug(f"Failed to save sessions for user {username}: {e}")
         return False
@@ -202,7 +203,7 @@ def delete_session_from_backend(
             f"{url}/user/{username}/session/{session_id}",
             timeout=5.0
         )
-        return resp.status_code == 200
+        return resp.status_code == 200 and resp.json().get("status") == "success"
     except Exception as e:
         logger.debug(f"Failed to delete session {session_id} for user {username}: {e}")
         return False
@@ -218,7 +219,7 @@ def clear_user_history_on_backend(
             f"{url}/user/{username}/clear",
             timeout=5.0
         )
-        return resp.status_code == 200
+        return resp.status_code == 200 and resp.json().get("status") == "success"
     except Exception as e:
         logger.debug(f"Failed to clear all sessions for user {username}: {e}")
         return False
@@ -244,12 +245,10 @@ def render_pdf_page_image(pdf_bytes: bytes, page_idx: int) -> Optional[bytes]:
         return None
     try:
         import pymupdf
-        doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
-        if page_idx < 0 or page_idx >= len(doc):
-            return None
-        page = doc[page_idx]
-        pix = page.get_pixmap(dpi=140)
-        return pix.tobytes("png")
+        with pymupdf.open(stream=pdf_bytes, filetype="pdf") as doc:
+            if page_idx < 0 or page_idx >= len(doc):
+                return None
+            return doc[page_idx].get_pixmap(dpi=140).tobytes("png")
     except Exception as e:
         logger.error(f"Failed to render PDF page {page_idx} to image: {e}")
         return None

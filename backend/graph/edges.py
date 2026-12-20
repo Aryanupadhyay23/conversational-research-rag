@@ -12,18 +12,10 @@ def route_query(state: GraphState) -> Literal["agent_node", "claim_verification"
         return "generate_answer"
     return "agent_node"
 
-def check_agent_tool_calls(state: GraphState) -> Literal["execute_tools", "generate_answer", "relevancy_check"]:
-    """C -> E / J: Checks retrieval limit and tool calls."""
-    if state.get("retrieval_attempts", 0) >= MAX_RETRIEVAL_ATTEMPTS:
-        return "generate_answer"
-
-    messages = state.get("messages", [])
-    if messages:
-        last_msg = messages[-1]
-        tool_calls = getattr(last_msg, "tool_calls", None)
-        if tool_calls and len(tool_calls) > 0:
-            return "execute_tools"
-
+def check_agent_tool_calls(state: GraphState) -> Literal["execute_tools", "relevancy_check"]:
+    """Grade every completed batch, including the last allowed attempt."""
+    if state.get("pending_tools") and state.get("retrieval_attempts", 0) < MAX_RETRIEVAL_ATTEMPTS:
+        return "execute_tools"
     return "relevancy_check"
 
 def check_relevancy(state: GraphState) -> Literal["generate_answer", "query_rewrite"]:
@@ -31,7 +23,7 @@ def check_relevancy(state: GraphState) -> Literal["generate_answer", "query_rewr
     is_relevant = state.get("is_relevant", False)
     rewrite_count = state.get("rewrite_count", 0)
 
-    if is_relevant:
+    if is_relevant or state.get("retrieval_attempts", 0) >= MAX_RETRIEVAL_ATTEMPTS:
         return "generate_answer"
     elif rewrite_count < MAX_QUERY_REWRITES:
         return "query_rewrite"

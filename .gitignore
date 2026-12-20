@@ -20,6 +20,9 @@ dist/
 *.env
 .env.rag
 .streamlit/secrets.toml
+.aws/
+*.pem
+*.key
 
 # Local databases and persistent data
 data/

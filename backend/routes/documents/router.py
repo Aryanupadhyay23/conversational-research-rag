@@ -7,7 +7,7 @@ from fastapi.responses import StreamingResponse
 
 from backend.config import MAX_UPLOAD_FILES, MAX_UPLOAD_MB_PER_FILE
 from backend.services import get_agent_service
-from backend.database import sanitize_username
+from backend.database.redis import thread_key
 from backend.ingestion.pipeline import ingest_documents_async
 
 logger = logging.getLogger(__name__)
@@ -23,14 +23,6 @@ class SyncUploadWrapper:
 
     def read(self):
         return self.content
-
-
-def _thread_key(username: Optional[str], session_id: Optional[str]) -> str:
-    """Build the same user-scoped thread key used by the chat endpoints."""
-    clean_user = sanitize_username(username)
-    clean_session = (session_id or "default_session").strip()
-    prefix = f"{clean_user}:"
-    return clean_session if clean_session.startswith(prefix) else f"{prefix}{clean_session}"
 
 
 async def _validate_and_read_files(files: List[UploadFile]) -> Tuple[List[SyncUploadWrapper], List[str]]:
@@ -63,11 +55,11 @@ async def _validate_and_read_files(files: List[UploadFile]) -> Tuple[List[SyncUp
                 detail=f"Invalid content type '{content_type}' for '{filename}'. Only PDF documents are allowed."
             )
 
-        content = await file.read()
+        content = await file.read(max_bytes + 1)
         if len(content) > max_bytes:
             raise HTTPException(
                 status_code=413,
-                detail=f"File '{filename}' exceeds maximum allowed size of {MAX_UPLOAD_MB_PER_FILE}MB (file size: {len(content) / (1024 * 1024):.1f}MB)."
+                detail=f"File '{filename}' exceeds maximum allowed size of {MAX_UPLOAD_MB_PER_FILE}MB."
             )
 
         wrapped_files.append(SyncUploadWrapper(filename, content))
@@ -86,7 +78,7 @@ async def get_document_status(
     Return whether an active retriever exists for the given user/session thread.
     """
     has_retriever = get_agent_service().has_retriever(
-        thread_id=_thread_key(username, session_id)
+        thread_id=thread_key(username, session_id)
     )
     return {
         "status": "success",
@@ -110,9 +102,9 @@ async def upload_documents(
 
     try:
         retriever, chunk_count = await ingest_documents_async(wrapped_files)
-        thread_key = _thread_key(username, session_id)
+        key = thread_key(username, session_id)
         service = get_agent_service()
-        service.set_retriever(retriever, session_id=thread_key)
+        service.set_retriever(retriever, session_id=key)
 
         return {
             "status": "success",
@@ -157,9 +149,9 @@ async def upload_documents_stream(
                 wrapped_files,
                 progress_callback=sync_progress_callback
             )
-            thread_key = _thread_key(username, session_id)
+            key = thread_key(username, session_id)
             service = get_agent_service()
-            service.set_retriever(retriever, session_id=thread_key)
+            service.set_retriever(retriever, session_id=key)
 
             loop.call_soon_threadsafe(
                 queue.put_nowait,

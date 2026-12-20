@@ -30,14 +30,13 @@ async def _grade_single_doc(doc: Document, query: str, eval_llm) -> Tuple[Docume
                 str_chain.ainvoke({"query": query, "document": doc.page_content}),
                 timeout=4.0
             )
-            raw_lower = raw_text.lower()
-            # Match "yes" or positive indicator
-            is_rel = bool(re.search(r"\b(yes|relevant|supported)\b", raw_lower)) and not bool(re.search(r"\b(not relevant|binary_score\s*:\s*no)\b", raw_lower))
+            match = re.search(r"""^\s*(?:["']?binary_score["']?\s*:\s*)?["']?(yes|no)\b""",
+                              raw_text.strip().lstrip("{"), re.I | re.M)
+            is_rel = bool(match and match.group(1).lower() == "yes")
             return doc, is_rel, raw_text[:80]
         except Exception as e:
-            # On network timeout, conservatively accept top chunk to prevent stall
             logger.debug(f"Relevancy grading fallback error: {e}")
-            return doc, True, "Heuristic fallback"
+            return doc, False, "Grading unavailable"
 
 async def relevancy_node(state: GraphState, eval_llm) -> dict:
     """
@@ -53,51 +52,16 @@ async def relevancy_node(state: GraphState, eval_llm) -> dict:
         logs.append(f"[Relevancy Check] No documents found to evaluate for query '{current_query}'.")
         return {"documents": [], "is_relevant": False, "reflection_logs": logs}
 
-    # Sort/prioritize: ensure local vectorstore docs are checked alongside web sources
-    candidates = docs[:min(len(docs), 6)]
-    
-    # Run concurrent grading across candidate documents for minimal latency
-    try:
-        tasks = [_grade_single_doc(d, current_query, eval_llm) for d in candidates]
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-
-        relevant_docs = []
-        graded_notes = []
-
-        for r in results:
-            if isinstance(r, Exception):
-                continue
-            doc, is_rel, reason = r
-            if is_rel:
-                relevant_docs.append(doc)
-                graded_notes.append(f"KEEP ({reason})")
-            else:
-                graded_notes.append(f"DROP ({reason})")
-
-        if relevant_docs:
-            logs.append(
-                f"[Relevancy Check] Evaluated {len(candidates)} passages: {len(relevant_docs)} deemed relevant. Proceeding."
-            )
-            return {
-                "documents": relevant_docs,
-                "is_relevant": True,
-                "reflection_logs": logs
-            }
-        else:
-            logs.append(
-                f"[Relevancy Check] None of the {len(candidates)} passages answered '{current_query}'. Triggering Query Rewrite loop."
-            )
-            return {
-                "documents": [],
-                "is_relevant": False,
-                "reflection_logs": logs
-            }
-
-    except Exception as e:
-        logger.warning(f"Relevancy node encountered exception: {e}. Gracefully retaining top documents.")
-        logs.append(f"[Relevancy Check] Heuristic fallback applied: {e}")
-        return {
-            "documents": candidates,
-            "is_relevant": True,
-            "reflection_logs": logs
-        }
+    # Give both local and external sources a share of the grading budget.
+    local, external = [], []
+    for doc in docs:
+        group = external if doc.metadata.get("source") in ("web", "arxiv") else local
+        group.append(doc)
+    candidates = local[:4] + external[:2]
+    candidates.extend((local[4:] + external[2:])[:6 - len(candidates)])
+    results = await asyncio.gather(*(
+        _grade_single_doc(doc, current_query, eval_llm) for doc in candidates
+    ))
+    relevant = [doc for doc, keep, _ in results if keep]
+    logs.append(f"[Relevancy Check] Kept {len(relevant)} of {len(candidates)} passages.")
+    return {"documents": relevant, "is_relevant": bool(relevant), "reflection_logs": logs}

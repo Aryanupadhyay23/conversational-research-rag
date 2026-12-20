@@ -1,12 +1,13 @@
 import asyncio
 import logging
+import re
 from langchain_core.output_parsers import StrOutputParser
 
 from backend.schemas.state import GraphState
 from backend.schemas.claim import ClaimAnalysisResult
 from backend.prompts.claim import claim_analysis_prompt
-from backend.tools.tools import search_arxiv_async, search_tavily_async
-from backend.utils.helpers import format_docs_to_context
+from backend.tools.tools import search_arxiv_async, search_tavily_async, execute_retriever
+from backend.utils.helpers import format_docs_to_context, unique_documents
 
 logger = logging.getLogger(__name__)
 
@@ -17,30 +18,45 @@ async def claim_verification_node(state: GraphState) -> dict:
     logs.append(f"[Claim Verification] Initiating fact-checking pipeline for: '{question}'.")
     return {"reflection_logs": logs}
 
-async def claim_web_search_node(state: GraphState) -> dict:
-    """D1: Web Search: General + ArXiv - Queries both general web and ArXiv concurrently."""
+async def claim_web_search_node(state: GraphState, retriever=None) -> dict:
+    """Search the active PDFs and literature once per provider."""
     question = state["question"]
     logs = list(state.get("reflection_logs", []))
-    docs = list(state.get("documents", []))
-
-    # Parallel non-blocking execution of ArXiv academic search and Tavily web search
-    arxiv_docs, tavily_docs = await asyncio.gather(
-        search_arxiv_async(question, max_results=4),
-        search_tavily_async(question, max_results=4)
-    )
-    docs.extend(arxiv_docs + tavily_docs)
-
-    logs.append(f"[D1: Web Search (General + ArXiv)] Retrieved {len(arxiv_docs)} ArXiv papers and {len(tavily_docs)} web sources concurrently.")
-    return {
-        "documents": docs,
-        "reflection_logs": logs
+    searches = {
+        "arxiv": search_arxiv_async(question, max_results=4),
+        "web_search": search_tavily_async(question, max_results=4, fallback=False),
     }
+    if retriever is not None:
+        searches["retrieve_from_vectorstore"] = execute_retriever(retriever, question)
+    batches = await asyncio.gather(*searches.values(), return_exceptions=True)
+    docs = []
+    for name, batch in zip(searches, batches):
+        if isinstance(batch, Exception):
+            logger.warning("Claim search failed for %s: %s", name, batch)
+            continue
+        docs.extend(batch)
+        logs.append(f"[Claim search] {name} returned {len(batch)} passages.")
+    return {
+        "documents": unique_documents(docs),
+        "metadata": {**state.get("metadata", {}), "tools_used": list(searches)},
+        "reflection_logs": logs,
+    }
+
 
 async def claim_analysis_node(state: GraphState, eval_llm) -> dict:
     """D2: Claim Analysis LLM - Evaluates claim against literature evidence."""
     claim_text = state["question"]
     docs = state.get("documents", [])
     logs = list(state.get("reflection_logs", []))
+    if not docs:
+        logs.append("[Claim Analysis] No evidence retrieved.")
+        return {
+            "claim_analysis": {
+                "claim": claim_text, "verdict": "UNVERIFIED", "confidence": 0.0,
+                "reasoning": "No evidence was retrieved.", "superseding_papers": [],
+            },
+            "reflection_logs": logs,
+        }
     context_str = format_docs_to_context(docs)
 
     try:
@@ -57,20 +73,15 @@ async def claim_analysis_node(state: GraphState, eval_llm) -> dict:
                 "claim": claim_text,
                 "context": context_str
             })
-            verdict = "UNVERIFIED"
-            raw_upper = raw_text.upper()
-            if "REFUTED" in raw_upper or "CONTRADICT" in raw_upper:
-                verdict = "REFUTED"
-            elif "PARTIALLY" in raw_upper:
-                verdict = "PARTIALLY_SUPPORTED"
-            elif "SUPPORTED" in raw_upper and "NOT SUPPORTED" not in raw_upper and "UNVERIFIED" not in raw_upper:
-                verdict = "SUPPORTED"
-            else:
-                verdict = "UNVERIFIED"
+            match = re.search(
+                r"^\s*(?:VERDICT:\s*)?(PARTIALLY[ _]SUPPORTED|SUPPORTED|REFUTED|UNVERIFIED)\b",
+                raw_text, re.I | re.M,
+            )
+            verdict = match.group(1).upper().replace(" ", "_") if match else "UNVERIFIED"
             analysis_dict = {
                 "claim": claim_text,
                 "verdict": verdict,
-                "confidence": 0.75 if verdict != "UNVERIFIED" else 0.5,
+                "confidence": 0.0,
                 "reasoning": f"Evidence evaluated across {len(docs)} literature references.",
                 "superseding_papers": []
             }
@@ -79,7 +90,7 @@ async def claim_analysis_node(state: GraphState, eval_llm) -> dict:
         analysis_dict = {
             "claim": claim_text,
             "verdict": "UNVERIFIED",
-            "confidence": 0.5,
+            "confidence": 0.0,
             "reasoning": "Evidence insufficient or evaluation failed; defaulting to unverified claim status.",
             "superseding_papers": []
         }

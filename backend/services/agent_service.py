@@ -1,5 +1,4 @@
 import logging
-import asyncio
 from dataclasses import dataclass, field
 from typing import List, Dict, Any, Optional, AsyncGenerator
 from langchain_core.messages import HumanMessage
@@ -9,7 +8,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from collections import OrderedDict
 from backend.config import MAX_STORED_RETRIEVERS
-from backend.database import get_checkpointer
+from backend.database.redis import get_checkpointer, thread_key, delete_checkpoint
 from backend.graph.workflow import build_graph
 from backend.utils.helpers import extract_sources_metadata, extract_text_content
 
@@ -113,15 +112,8 @@ class AgentService:
 
     def remove_session_retriever(self, session_id: str, username: Optional[str] = None):
         """Remove a session retriever while retaining its persistent documents."""
-        if username:
-            prefix = f"{username}:"
-            keys_to_remove = [session_id if session_id.startswith(prefix) else f"{prefix}{session_id}"]
-        else:
-            keys_to_remove = [session_id]
-
-        for key in keys_to_remove:
-            if self.retrievers.pop(key, None) is not None:
-                logger.info("Removed retriever for key '%s'", key)
+        key = thread_key(username, session_id) if username else session_id
+        self.retrievers.pop(key, None)
 
     def clear_user_retrievers(self, username: str):
         """Remove all retrievers for a user's conversation threads."""
@@ -133,26 +125,9 @@ class AgentService:
 
     async def aclear_memory(self, session_id: Optional[str] = None, username: Optional[str] = None):
         """Reset conversation memory checkpointer asynchronously without blocking."""
-        keys_to_delete = []
-        if session_id:
-            keys_to_delete.append(session_id)
-            if username:
-                keys_to_delete.append(f"{username}:{session_id}")
-
-        if keys_to_delete:
-            for k in keys_to_delete:
-                if hasattr(self.checkpointer, "adelete_thread"):
-                    try:
-                        await self.checkpointer.adelete_thread(k)
-                        logger.info("Cleared async conversation memory for thread '%s' in checkpointer.", k)
-                    except Exception as e:
-                        logger.warning("Failed to async delete thread '%s' from checkpointer: %s", k, e)
-                elif hasattr(self.checkpointer, "delete_thread"):
-                    try:
-                        await asyncio.to_thread(self.checkpointer.delete_thread, k)
-                        logger.info("Cleared conversation memory for thread '%s' via thread.", k)
-                    except Exception as e:
-                        logger.warning("Failed to delete thread '%s' from checkpointer: %s", k, e)
+        if username or session_id:
+            key = thread_key(username, session_id) if username else session_id
+            await delete_checkpoint(self.checkpointer, key)
             return
 
         self.checkpointer = get_checkpointer()
@@ -166,6 +141,8 @@ class AgentService:
             "current_query": user_query,
             "route": "retrieve",
             "documents": [],
+            "pending_tools": [],
+            "completed_tools": [],
             "retrieval_attempts": 0,
             "rewrite_count": 0,
             "claim_analysis": None,
@@ -221,6 +198,7 @@ class AgentService:
         has_streamed_tokens = False
         active_node = ""
         graph_started = False
+        final_state = None
 
         try:
             async for event in self.graph.astream_events(initial_state, config=config, version="v2"):
@@ -251,12 +229,15 @@ class AgentService:
                                 has_streamed_tokens = True
                                 yield {"type": "token", "content": content}
 
-            # Final State Resolution
-            try:
+                elif kind == "on_chain_end" and event.get("parent_ids") == []:
+                    final_state = event.get("data", {}).get("output")
+
+            # Prefer this run's output over a possibly newer thread checkpoint.
+            if not isinstance(final_state, dict) or "generation" not in final_state:
                 snapshot = await self.graph.aget_state(config)
                 final_state = snapshot.values if snapshot else {}
-            except Exception:
-                final_state = {}
+            if not final_state.get("generation"):
+                raise RuntimeError("The graph finished without an answer.")
 
             answer = extract_text_content(final_state.get("generation", ""))
             route = final_state.get("route", "retrieve")

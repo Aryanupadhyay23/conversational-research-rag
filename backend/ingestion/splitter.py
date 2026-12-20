@@ -1,7 +1,6 @@
 import uuid
 from typing import List
 from langchain_core.documents import Document
-from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from backend.config import CHUNK_SIZE, CHUNK_OVERLAP
 
@@ -10,6 +9,8 @@ def split_documents(documents: List[Document]) -> List[Document]:
     Split loaded documents into chunks with unique IDs and contextual headers.
     Prepends [Document: {name} | Page {page}] to anchor semantic vector representations.
     """
+    from langchain_text_splitters import RecursiveCharacterTextSplitter
+
     splitter = RecursiveCharacterTextSplitter(
         chunk_size=CHUNK_SIZE,
         chunk_overlap=CHUNK_OVERLAP,

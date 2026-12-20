@@ -59,7 +59,7 @@ async def search_arxiv_async(query: str, max_results: int = 4) -> List[Document]
     """Asynchronously search ArXiv public repository without blocking the event loop."""
     return await asyncio.to_thread(search_arxiv, query, max_results)
 
-def search_tavily(query: str, max_results: int = 4) -> List[Document]:
+def search_tavily(query: str, max_results: int = 4, *, fallback: bool = True) -> List[Document]:
     """Search the web via LangChain TavilySearchAPIWrapper with automatic ArXiv fallback."""
     docs = []
     api_key = TAVILY_API_KEY or os.getenv("TAVILY_API_KEY", "").strip()
@@ -81,18 +81,13 @@ def search_tavily(query: str, max_results: int = 4) -> List[Document]:
             if docs:
                 return docs
         except Exception as e:
-            logger.warning(f"Tavily search failed ({e}), falling back to ArXiv.")
+            logger.warning(f"Tavily search failed ({e}).")
 
-    # Graceful fallback to ArXiv
-    fallback_docs = search_arxiv(query, max_results=max_results)
-    if fallback_docs:
-        return fallback_docs
+    return search_arxiv(query, max_results=max_results) if fallback else []
 
-    return []
-
-async def search_tavily_async(query: str, max_results: int = 4) -> List[Document]:
+async def search_tavily_async(query: str, max_results: int = 4, *, fallback: bool = True) -> List[Document]:
     """Asynchronously search the web via Tavily or ArXiv without blocking the event loop."""
-    return await asyncio.to_thread(search_tavily, query, max_results)
+    return await asyncio.to_thread(search_tavily, query, max_results, fallback=fallback)
 
 async def execute_retriever(retriever, query: str) -> List[Document]:
     """Query the LangChain retriever asynchronously and safely."""

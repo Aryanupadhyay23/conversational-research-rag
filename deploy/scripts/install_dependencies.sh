@@ -11,6 +11,13 @@ if ! command -v docker &> /dev/null; then
     usermod -aG docker ubuntu
 fi
 
+# CodeDeploy hosts can already have Docker while missing the archive tools
+# needed by the AWS CLI installer below.
+if ! command -v curl &> /dev/null || ! command -v unzip &> /dev/null; then
+    apt-get update -y
+    apt-get install -y curl unzip ca-certificates
+fi
+
 # Ensure docker daemon is active and enabled on system startup
 systemctl enable docker
 systemctl start docker

@@ -5,8 +5,9 @@ import logging
 from logging.handlers import RotatingFileHandler
 from contextlib import asynccontextmanager
 import httpx
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 # Ensure project root is in sys.path regardless of working directory
 _ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -116,11 +117,27 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-cors_origins_raw = os.getenv("CORS_ALLOW_ORIGINS", "*").strip()
+cors_origins_raw = os.getenv("CORS_ALLOW_ORIGINS", "http://127.0.0.1:7860,http://localhost:7860").strip()
 cors_origins = [o.strip() for o in cors_origins_raw.split(",") if o.strip()]
 if not cors_origins:
-    cors_origins = ["*"]
+    cors_origins = ["http://127.0.0.1:7860", "http://localhost:7860"]
 allow_credentials = False if "*" in cors_origins else True
+
+LOCAL_CLIENT_HOSTS = {"127.0.0.1", "::1", "localhost", "testclient"}
+
+
+@app.middleware("http")
+async def restrict_to_local_frontend(request: Request, call_next):
+    """Allow requests only from local loopback (the co-located Streamlit frontend)."""
+    client_host = request.client.host if request.client else ""
+    if client_host not in LOCAL_CLIENT_HOSTS:
+        logger.warning("Blocked non-local backend request from %s to %s", client_host, request.url.path)
+        return JSONResponse(
+            status_code=403,
+            content={"detail": "Access denied: backend is accessible only locally by the frontend."},
+        )
+    return await call_next(request)
+
 
 app.add_middleware(
     CORSMiddleware,

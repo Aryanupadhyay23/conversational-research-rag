@@ -16,15 +16,24 @@ for attempt in $(seq 1 "${MAX_ATTEMPTS}"); do
         "${CONTAINER_NAME}")
     echo "Health check attempt ${attempt}/${MAX_ATTEMPTS}: ${status}"
 
-    if [ "${status}" = "healthy" ]; then
+    frontend_ok=false
+    if curl -sf http://127.0.0.1:8502/_stcore/health >/dev/null 2>&1 || \
+       curl -sf http://127.0.0.1:8502/ >/dev/null 2>&1; then
+        frontend_ok=true
+    fi
+
+    if [ "${status}" = "healthy" ] && [ "${frontend_ok}" = true ]; then
         echo "Research Paper RAG container is healthy."
         exit 0
     fi
 
-    # Direct probe fallback: verify backend is actively responding inside container
-    if docker exec "${CONTAINER_NAME}" curl -sf http://localhost:8000/health >/dev/null 2>&1 || \
-       docker exec "${CONTAINER_NAME}" curl -sf http://localhost:8000/research-rag-backend/health >/dev/null 2>&1; then
-        echo "Direct health probe succeeded. Container is online and responsive."
+    # Direct probe fallback: verify both co-located services are responding.
+    backend_ok=false
+    if docker exec "${CONTAINER_NAME}" curl -sf http://127.0.0.1:8000/health >/dev/null 2>&1; then
+        backend_ok=true
+    fi
+    if [ "${backend_ok}" = true ] && [ "${frontend_ok}" = true ]; then
+        echo "Direct backend and frontend probes succeeded. Container is online and responsive."
         exit 0
     fi
 

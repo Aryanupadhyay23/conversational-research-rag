@@ -5,7 +5,7 @@ from fastapi import APIRouter, Request, Form, HTTPException
 from fastapi.responses import StreamingResponse
 
 from backend.services import get_agent_service
-from backend.database import sanitize_username
+from backend.database.redis import sanitize_username, thread_key
 
 logger = logging.getLogger(__name__)
 
@@ -19,38 +19,22 @@ async def _extract_query_and_session(
     username: Optional[str] = None,
 ) -> tuple[str, str, str, str]:
     """Helper to flexibly extract query, session_id, username, and prefixed thread_id."""
-    clean_user = sanitize_username(username or request.query_params.get("username"))
-
-    if query:
-        s = session_id or "default_session"
-        thread_id = f"{clean_user}:{s}" if not s.startswith(f"{clean_user}:") else s
-        return query, s, clean_user, thread_id
-
-    content_type = request.headers.get("content-type", "")
-    if "application/json" in content_type:
+    if "application/json" in request.headers.get("content-type", "").lower():
         try:
             body = await request.json()
-            q = body.get("query", "").strip()
-            s = body.get("session_id", "default_session").strip()
-            u = sanitize_username(body.get("username") or clean_user)
-            if q:
-                thread_id = f"{u}:{s}" if not s.startswith(f"{u}:") else s
-                return q, s, u, thread_id
-        except Exception:
-            pass
+        except ValueError as exc:
+            raise HTTPException(422, "Invalid JSON body.") from exc
+        if not isinstance(body, dict):
+            raise HTTPException(422, "Expected a JSON object.")
+        query, session_id, username = (body.get(k) for k in ("query", "session_id", "username"))
 
-    try:
-        form = await request.form()
-        q = form.get("query", "")
-        s = form.get("session_id", "default_session")
-        u = sanitize_username(form.get("username") or clean_user)
-        if q:
-            thread_id = f"{u}:{s}" if not str(s).startswith(f"{u}:") else str(s)
-            return str(q).strip(), str(s).strip(), u, thread_id
-    except Exception:
-        pass
-
-    raise HTTPException(status_code=422, detail="Missing 'query' in request body or form.")
+    if not isinstance(query, str) or not query.strip():
+        raise HTTPException(422, "A non-empty query is required.")
+    if any(v is not None and not isinstance(v, str) for v in (session_id, username)):
+        raise HTTPException(422, "Session ID and username must be strings.")
+    user = sanitize_username(username or request.query_params.get("username"))
+    session = (session_id or "").strip() or "default_session"
+    return query.strip(), session, user, thread_key(user, session)
 
 
 @router.post("/chat")

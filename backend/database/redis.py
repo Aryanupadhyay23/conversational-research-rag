@@ -105,19 +105,10 @@ class UpstashRedisCheckpointer(BaseCheckpointSaver):
 
     def delete_thread(self, thread_id: str) -> None:
         """Delete conversation history checkpoints for a given session/thread from Upstash Redis."""
-        try:
-            self._sync_saver.delete_thread(thread_id)
-            logger.info("Successfully deleted conversation history for session '%s' from Upstash Redis.", thread_id)
-        except Exception as e:
-            logger.warning("Failed to delete session '%s' from Upstash Redis: %s", thread_id, e)
+        self._sync_saver.delete_thread(thread_id)
 
     async def adelete_thread(self, thread_id: str) -> None:
-        """Asynchronously delete conversation history checkpoints for a given session/thread from Upstash Redis."""
-        try:
-            await self._async_saver.adelete_thread(thread_id)
-            logger.info("Successfully deleted conversation history for session '%s' from Upstash Redis.", thread_id)
-        except Exception as e:
-            logger.warning("Failed to async delete session '%s' from Upstash Redis: %s", thread_id, e)
+        await self._async_saver.adelete_thread(thread_id)
 
 
 def get_checkpointer(
@@ -160,6 +151,12 @@ def sanitize_username(username: Optional[str]) -> str:
     return clean if clean else "default_user"
 
 
+def thread_key(username: Optional[str], session_id: Optional[str]) -> str:
+    prefix = f"{sanitize_username(username)}:"
+    session = (session_id or "").strip() or "default_session"
+    return session if session.startswith(prefix) else prefix + session
+
+
 def get_async_redis_client():
     """Return async Upstash Redis client instance if credentials configured, else None."""
     if UPSTASH_REDIS_REST_URL and UPSTASH_REDIS_REST_TOKEN:
@@ -167,7 +164,7 @@ def get_async_redis_client():
             from upstash_redis.asyncio import Redis
             return Redis(url=UPSTASH_REDIS_REST_URL, token=UPSTASH_REDIS_REST_TOKEN)
         except Exception as e:
-            logger.warning("Failed to initialize async Upstash Redis client: %s", e)
+            raise RuntimeError("Session storage unavailable") from e
     return None
 
 
@@ -180,12 +177,12 @@ async def aget_user_sessions_from_redis(username: str) -> Dict[str, Any]:
             import json
             key = f"rag:user_sessions:{clean_user}"
             raw = await client.get(key)
-            if raw:
-                data = json.loads(raw) if isinstance(raw, str) else raw
-                _IN_MEMORY_USER_SESSIONS[clean_user] = data
-                return data
+            data = {} if raw is None else json.loads(raw) if isinstance(raw, str) else raw
+            if not isinstance(data, dict):
+                raise ValueError("Invalid session data")
+            return data
         except Exception as e:
-            logger.warning("Error fetching sessions for user '%s' from async Redis: %s", clean_user, e)
+            raise RuntimeError("Could not load session history") from e
         finally:
             try:
                 await client.close()
@@ -197,9 +194,9 @@ async def aget_user_sessions_from_redis(username: str) -> Dict[str, Any]:
 async def asave_user_sessions_to_redis(username: str, sessions: Dict[str, Any]) -> bool:
     """Asynchronously persist conversation sessions dictionary for a user to Upstash Redis and in-memory cache."""
     clean_user = sanitize_username(username)
-    _IN_MEMORY_USER_SESSIONS[clean_user] = dict(sessions)
     client = get_async_redis_client()
     if not client:
+        _IN_MEMORY_USER_SESSIONS[clean_user] = dict(sessions)
         return True
     try:
         import json
@@ -220,58 +217,33 @@ async def asave_user_sessions_to_redis(username: str, sessions: Dict[str, Any]) 
 async def adelete_user_session_from_redis(username: str, session_id: str, checkpointer: Optional[BaseCheckpointSaver] = None) -> bool:
     """Asynchronously delete a single session from user's session list and checkpointer memory."""
     clean_user = sanitize_username(username)
-    # 1. Update session list
-    current = await aget_user_sessions_from_redis(clean_user)
-    if session_id in current:
-        del current[session_id]
-        await asave_user_sessions_to_redis(clean_user, current)
+    current = dict(await aget_user_sessions_from_redis(clean_user))
+    key = thread_key(clean_user, session_id)
+    await delete_checkpoint(checkpointer or get_checkpointer(), key)
+    remaining = {sid: data for sid, data in current.items() if thread_key(clean_user, sid) != key}
+    return len(remaining) == len(current) or await asave_user_sessions_to_redis(clean_user, remaining)
 
-    # 2. Delete thread in checkpointer
-    thread_key = f"{clean_user}:{session_id}"
-    cp = checkpointer or get_checkpointer()
-    if hasattr(cp, "adelete_thread"):
-        try:
-            await cp.adelete_thread(thread_key)
-        except Exception as e:
-            logger.warning("Error async deleting thread '%s' from checkpointer: %s", thread_key, e)
-    elif hasattr(cp, "delete_thread"):
-        try:
-            await asyncio.to_thread(cp.delete_thread, thread_key)
-        except Exception as e:
-            logger.warning("Error deleting thread '%s' from checkpointer: %s", thread_key, e)
-    return True
+
+async def delete_checkpoint(checkpointer: BaseCheckpointSaver, key: str) -> None:
+    if hasattr(checkpointer, "adelete_thread"):
+        await checkpointer.adelete_thread(key)
+    else:
+        await asyncio.to_thread(checkpointer.delete_thread, key)
 
 
 async def aclear_user_all_sessions_from_redis(username: str, checkpointer: Optional[BaseCheckpointSaver] = None) -> bool:
-    """Asynchronously clear all session metadata and checkpointer threads for a user from Upstash Redis."""
+    """Keep the session list available for retry until all checkpoints are gone."""
     clean_user = sanitize_username(username)
-    client = get_async_redis_client()
     current = await aget_user_sessions_from_redis(clean_user)
-    _IN_MEMORY_USER_SESSIONS.pop(clean_user, None)
     cp = checkpointer or get_checkpointer()
+    for sid in current:
+        await delete_checkpoint(cp, thread_key(clean_user, sid))
 
-    for s_id in current.keys():
-        thread_key = f"{clean_user}:{s_id}"
-        if hasattr(cp, "adelete_thread"):
-            try:
-                await cp.adelete_thread(thread_key)
-            except Exception:
-                pass
-        elif hasattr(cp, "delete_thread"):
-            try:
-                await asyncio.to_thread(cp.delete_thread, thread_key)
-            except Exception:
-                pass
-
+    client = get_async_redis_client()
     if client:
         try:
             await client.delete(f"rag:user_sessions:{clean_user}")
-            return True
-        except Exception as e:
-            logger.warning("Error clearing sessions for user '%s' from async Redis: %s", clean_user, e)
         finally:
-            try:
-                await client.close()
-            except Exception:
-                pass
+            await client.close()
+    _IN_MEMORY_USER_SESSIONS.pop(clean_user, None)
     return True

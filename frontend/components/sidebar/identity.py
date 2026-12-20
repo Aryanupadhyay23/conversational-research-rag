@@ -4,7 +4,6 @@ import re
 import streamlit as st
 from frontend.api_client import (
     fetch_user_sessions,
-    save_user_sessions_to_backend,
 )
 
 def render_user_identity_section() -> str:
@@ -79,8 +78,11 @@ def render_user_identity_section() -> str:
                     if not clean:
                         clean = "default_user"
 
-                    st.session_state.username = clean
                     loaded_sessions = fetch_user_sessions(clean)
+                    if loaded_sessions is None:
+                        st.sidebar.error("Could not load chats. Your current profile is unchanged.")
+                        return current_user
+                    st.session_state.username = clean
                     init_id = f"session_{datetime.datetime.now().strftime('%Y%m%d_%H%M%S')}_{uuid.uuid4().hex[:4]}"
                     fresh_session = {
                         "title": "New Research Chat",
@@ -93,7 +95,6 @@ def render_user_identity_section() -> str:
                     else:
                         st.session_state.sessions = {init_id: fresh_session}
                         st.session_state.current_session_id = init_id
-                        save_user_sessions_to_backend(clean, st.session_state.sessions)
 
                     st.sidebar.success(f"Loaded chats for '{clean}'!")
                     st.rerun()

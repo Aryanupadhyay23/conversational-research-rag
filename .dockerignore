@@ -10,6 +10,9 @@ __pycache__/
 *.env
 .env.rag
 .streamlit/secrets.toml
+.aws/
+*.pem
+*.key
 
 # Virtual environments and packaging
 venv/

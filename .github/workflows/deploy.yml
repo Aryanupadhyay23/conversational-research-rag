@@ -81,7 +81,6 @@ jobs:
   ci:
     name: CI - Code Validation and Smoke Tests
     needs: verify-permission
-    if: needs.verify-permission.outputs.authorized == 'true'
     runs-on: ubuntu-latest
 
     steps:
@@ -117,6 +116,9 @@ jobs:
                       count += 1
           print(f'Successfully compiled {count} Python files with zero syntax errors.')
           "
+
+      - name: Run Regression Tests
+        run: python -m unittest discover -s tests -v
 
       - name: Run Core Module Smoke Test
         run: |
@@ -170,21 +172,19 @@ jobs:
 
           echo "Starting container for pre-push health check validation..."
           docker run -d --name test_container \
-            -p 8001:8000 \
             -p 8502:7860 \
             -e GOOGLE_API_KEY_ONE=AQ.pre_push_healthcheck_mock_key_001 \
             -e EMBEDDING_MODEL_KEY=mock_embedding_key \
             app:${{ github.sha }}
 
-          echo "Polling container health endpoints (FastAPI & Streamlit) for up to 60 seconds..."
+          echo "Polling container health endpoints (local FastAPI & Streamlit) for up to 60 seconds..."
           healthy=false
           for i in {1..30}; do
             sleep 2
 
-            # 1. Probe FastAPI Backend Health
+            # 1. Probe local FastAPI Backend Health inside container
             backend_ok=false
-            if curl -sf http://localhost:8001/health | grep -q "healthy" || \
-               curl -sf http://localhost:8001/research-rag-backend/health | grep -q "healthy"; then
+            if docker exec test_container curl -sf http://127.0.0.1:8000/health | grep -q "healthy"; then
               backend_ok=true
             fi
 

@@ -8,8 +8,12 @@ def render_welcome_screen():
             <div class="welcome-icon">📑</div>
             <div class="welcome-heading">Welcome to Research Paper RAG</div>
             <div class="welcome-desc">
-                Upload one or multiple research papers above, or ask any academic question below.
-                The assistant will synthesize literature findings and verify claims against scientific evidence.
+                Drop in a paper to begin a focused workspace. Answers are synthesized from your documents and supported with page-level citations.
+            </div>
+            <div class="feature-grid">
+                <div class="feature-card"><strong>📄 Upload papers</strong>Index one or more PDFs for this chat.</div>
+                <div class="feature-card"><strong>⌕ Ask naturally</strong>Explore methods, results, and comparisons.</div>
+                <div class="feature-card"><strong>🛡 Verify claims</strong>See evidence and confidence at a glance.</div>
             </div>
         </div>
         """,

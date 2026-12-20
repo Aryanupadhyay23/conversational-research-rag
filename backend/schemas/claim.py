@@ -13,6 +13,6 @@ class ClaimAnalysisResult(BaseModel):
     verdict: Literal["SUPPORTED", "REFUTED", "PARTIALLY_SUPPORTED", "UNVERIFIED"] = Field(
         description="Verdict based on literature."
     )
-    confidence: float = Field(default=0.85, description="Confidence score between 0.0 and 1.0.")
+    confidence: float = Field(ge=0.0, le=1.0, description="Confidence score between 0.0 and 1.0.")
     reasoning: str = Field(description="Analysis of evidence.")
     superseding_papers: List[SupersedingPaper] = Field(default_factory=list, description="Relevant counter/updating papers.")
