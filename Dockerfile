@@ -65,6 +65,6 @@ EXPOSE 7860
 
 # Container healthcheck for AWS EC2 self-healing
 HEALTHCHECK --interval=15s --timeout=5s --start-period=10s --retries=3 \
-    CMD sh -c 'curl -f http://127.0.0.1:8000/health >/dev/null && curl -f http://127.0.0.1:7860/_stcore/health >/dev/null'
+    CMD sh -c 'curl -f http://127.0.0.1:8000/health >/dev/null && (curl -f http://127.0.0.1:7860/_stcore/health >/dev/null || curl -f http://127.0.0.1:7860/research-rag/_stcore/health >/dev/null)'
 
 CMD ["./entrypoint.sh"]

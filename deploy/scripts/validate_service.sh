@@ -18,6 +18,8 @@ for attempt in $(seq 1 "${MAX_ATTEMPTS}"); do
 
     frontend_ok=false
     if curl -sf http://127.0.0.1:8502/_stcore/health >/dev/null 2>&1 || \
+       curl -sf http://127.0.0.1:8502/research-rag/_stcore/health >/dev/null 2>&1 || \
+       curl -sf http://127.0.0.1:8502/research-rag/ >/dev/null 2>&1 || \
        curl -sf http://127.0.0.1:8502/ >/dev/null 2>&1; then
         frontend_ok=true
     fi
